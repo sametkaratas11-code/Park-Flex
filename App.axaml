@@ -1,3 +1,4 @@
+<!-- Uygulama genelindeki tema ve ortak kontrol görünümleri burada tanımlanır. -->
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="ParkFlex.App"

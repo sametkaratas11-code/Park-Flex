@@ -4,6 +4,7 @@ using Avalonia.Fonts.Inter;
 
 namespace ParkFlex;
 
+// Avalonia masaüstü uygulamasının başlangıç noktası ve platform yapılandırmasıdır.
 internal static class Program
 {
     [STAThread]
