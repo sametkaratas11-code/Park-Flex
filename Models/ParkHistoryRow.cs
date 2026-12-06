@@ -1,7 +1,10 @@
 namespace ParkFlex.Models;
 
+// Park geçmişi tablosunda gösterilecek biçimlendirilmiş bilgileri ve silme için kayıt kimliğini taşır.
 public sealed class ParkHistoryRow
 {
+    public int RecordId { get; init; }
+    public bool IsActive { get; init; }
     public string Plate { get; init; } = string.Empty;
     public string Customer { get; init; } = string.Empty;
     public string Phone { get; init; } = string.Empty;

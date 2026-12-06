@@ -1,5 +1,6 @@
 namespace ParkFlex.Models;
 
+// Veritabanındaki müşteri kaydının uygulama içindeki karşılığıdır.
 public sealed class Customer
 {
     public int Id { get; set; }

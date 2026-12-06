@@ -1,5 +1,6 @@
 namespace ParkFlex.Models;
 
+// Bir aracın otoparka girişinden çıkışına kadar tutulan park işlemi bilgilerini taşır.
 public sealed class ParkRecord
 {
     public int Id { get; set; }
