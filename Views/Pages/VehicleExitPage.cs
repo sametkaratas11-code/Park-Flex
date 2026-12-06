@@ -69,6 +69,7 @@ public sealed class VehicleExitPage : UserControl
     {
         try
         {
+            // Yalnızca aktif kaydı bulur ve tahsilat öncesi ücret özetini gösterir.
             var record = _parkService.FindActiveRecord(_plate.Text ?? string.Empty);
             if (record is null)
             {
@@ -115,6 +116,7 @@ public sealed class VehicleExitPage : UserControl
         if (_currentRecord is null) return;
         try
         {
+            // Servis çıkış saatini, ücreti ve park yerinin boşalmasını birlikte kaydeder.
             var total = _parkService.CompleteExit(_currentRecord.Plate);
             _status.Text = $"Tahsilat tamamlandı. Tahsil edilen tutar: {total:C2}";
             _status.Foreground = Ui.Brush("#90EE90");
@@ -127,6 +129,7 @@ public sealed class VehicleExitPage : UserControl
             _parkingFeeText.Text = string.Empty;
             _extrasText.Text = string.Empty;
             _totalText.Text = string.Empty;
+            // Ana pencere bu olayı dinleyerek ilgili plakayla geçmiş ekranını açar.
             ExitCompleted?.Invoke(_plate.Text?.Trim().ToUpperInvariant() ?? string.Empty);
         }
         catch (MySqlException exception)

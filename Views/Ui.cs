@@ -5,6 +5,7 @@ using Avalonia.Media;
 
 namespace ParkFlex.Views;
 
+// Sayfalarda ortak kullanılan başlık, alan, kart ve kaydırılabilir içerik bileşenlerini üretir.
 internal static class Ui
 {
     public static TextBlock Title(string text) => new()

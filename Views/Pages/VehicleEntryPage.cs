@@ -70,6 +70,7 @@ public sealed class VehicleEntryPage : UserControl
         try
         {
             var plate = _plate.Text ?? string.Empty;
+            // Seçilen park yeri varsa servise iletilir; yoksa servis uygun boş yeri bulur.
             var slotCode = _parkService.EnterVehicle(
                 plate,
                 _name.Text ?? string.Empty,

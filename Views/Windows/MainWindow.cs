@@ -94,6 +94,7 @@ public sealed class MainWindow : Window
     private void ShowOverviewPage()
     {
         var page = new ParkOverviewPage();
+        // Haritadaki boş yer girişi, dolu yer ise ilgili aracın çıkış/tahsilat ekranını açar.
         page.EmptySlotSelected += slotCode => ShowPage(new VehicleEntryPage(slotCode));
         page.OccupiedSlotExitSelected += plate => ShowExitPage(plate);
         ShowPage(page);
@@ -102,6 +103,7 @@ public sealed class MainWindow : Window
     private void ShowExitPage(string? plate = null)
     {
         var page = new VehicleExitPage(plate);
+        // Tahsilat tamamlanınca kullanıcıyı işlem yapılan plakanın geçmişine götürür.
         page.ExitCompleted += completedPlate => ShowPage(new VehicleHistoryPage(completedPlate));
         ShowPage(page);
     }

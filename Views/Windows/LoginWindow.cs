@@ -9,6 +9,7 @@ using ParkFlex.Views;
 
 namespace ParkFlex.Views.Windows;
 
+// Kullanıcı girişini alır ve doğrulama başarılı olduğunda ana pencereye geçer.
 public sealed class LoginWindow : Window
 {
     private readonly AuthService _authService = new();
@@ -105,6 +106,7 @@ public sealed class LoginWindow : Window
 
     private void Login()
     {
+        // Boş girişleri engeller, sonra kimlik doğrulamayı AuthService'e bırakır.
         var username = _usernameBox.Text?.Trim() ?? string.Empty;
         var password = _passwordBox.Text ?? string.Empty;
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))

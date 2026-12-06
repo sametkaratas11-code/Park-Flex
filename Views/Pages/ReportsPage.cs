@@ -7,6 +7,7 @@ using ParkFlex.Services;
 
 namespace ParkFlex.Views.Pages;
 
+// Toplam ciro, işlem sayıları ve son 12 aylık raporu gösterir.
 public sealed class ReportsPage : UserControl
 {
     private readonly ParkService _parkService = new();
@@ -99,6 +100,7 @@ public sealed class ReportsPage : UserControl
     {
         try
         {
+            // Özet kartlarını ve aylık tabloyu servislerden alınan güncel verilerle doldurur.
             var report = _parkService.GetReport();
             _revenueText.Text = report.Revenue.ToString("C2");
             _countText.Text = report.CompletedCount.ToString("N0");
@@ -118,6 +120,7 @@ public sealed class ReportsPage : UserControl
 
     private static DataTable CreateMonthlyDisplay(DataTable source)
     {
+        // Veritabanı yıl/ay değerlerini Türkçe tarih ve para biçimine dönüştürür.
         var display = new DataTable();
         display.Columns.Add("Period", typeof(string));
         display.Columns.Add("Completed", typeof(string));

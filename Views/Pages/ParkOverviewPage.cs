@@ -7,6 +7,7 @@ using ParkFlex.Services;
 
 namespace ParkFlex.Views.Pages;
 
+// Park yerlerinin boş/dolu durumunu harita biçiminde gösterir ve seçimleri yönlendirir.
 public sealed class ParkOverviewPage : UserControl
 {
     private readonly ParkService _parkService = new();
@@ -58,6 +59,7 @@ public sealed class ParkOverviewPage : UserControl
     {
         try
         {
+            // Her park yeri için durum rengi ve tıklama davranışı olan bir kutu oluşturur.
             DataTable slots = _parkService.GetSlots();
             _slotsPanel.Children.Clear();
             var occupied = 0;
@@ -103,6 +105,7 @@ public sealed class ParkOverviewPage : UserControl
 
     private void SelectSlot(string slotCode, bool isOccupied)
     {
+        // Boş yer girişe, dolu yer ise aktif araç bilgilerinin ve çıkış seçeneğinin gösterimine gider.
         if (!isOccupied)
         {
             _detailsCard.IsVisible = false;

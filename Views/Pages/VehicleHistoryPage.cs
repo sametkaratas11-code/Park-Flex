@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Layout;
 using System.Data;
 using System.Globalization;
 using MySql.Data.MySqlClient;
@@ -10,6 +11,7 @@ namespace ParkFlex.Views.Pages;
 public sealed class VehicleHistoryPage : UserControl
 {
     private readonly ParkService _parkService = new();
+    private readonly DeleteService _deleteService = new();
     private readonly TextBox _searchBox = Ui.Input("Plaka, telefon veya park yeri ile ara");
     private readonly DataGrid _historyGrid = new()
     {
@@ -46,10 +48,23 @@ public sealed class VehicleHistoryPage : UserControl
         _searchBox.Margin = new Avalonia.Thickness(0, 5, 12, 5);
         _searchBox.Text = initialSearch;
         searchRow.Children.Add(_searchBox);
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8
+        };
+        var delete = new Button { Content = "Seçili tamamlanmış kaydı sil", IsEnabled = false };
+        delete.Click += async (_, _) => await DeleteSelectedRecordAsync();
+        // Aktif kayıtlar çıkış/tahsilat akışından geçmelidir; burada yalnızca tamamlananlar seçilebilir.
+        _historyGrid.SelectionChanged += (_, _) =>
+            delete.IsEnabled = _historyGrid.SelectedItem is ParkHistoryRow { IsActive: false };
+        actions.Children.Add(delete);
+
         var refresh = new Button { Content = "Yenile" };
         refresh.Click += (_, _) => LoadHistory();
-        Avalonia.Controls.Grid.SetColumn(refresh, 1);
-        searchRow.Children.Add(refresh);
+        actions.Children.Add(refresh);
+        Avalonia.Controls.Grid.SetColumn(actions, 1);
+        searchRow.Children.Add(actions);
 
         var content = new StackPanel();
         content.Children.Add(Ui.Title("Park Geçmişi"));
@@ -67,6 +82,7 @@ public sealed class VehicleHistoryPage : UserControl
     {
         try
         {
+            // Arama metnine uyan kayıtları alıp ekranda gösterilecek satırlara dönüştürür.
             var source = _parkService.GetHistory(_searchBox.Text ?? string.Empty);
             var rows = CreateDisplayRows(source);
             _historyGrid.ItemsSource = rows;
@@ -86,6 +102,76 @@ public sealed class VehicleHistoryPage : UserControl
         catch (InvalidOperationException exception)
         {
             _errorText.Text = $"Park geçmişi yüklenemedi: {exception.Message}";
+        }
+    }
+
+    private async Task DeleteSelectedRecordAsync()
+    {
+        if (_historyGrid.SelectedItem is not ParkHistoryRow selected)
+        {
+            _errorText.Text = "Silmek için önce bir park kaydı seçin.";
+            return;
+        }
+
+        try
+        {
+            // Kalıcı silme öncesi kullanıcıdan açık onay alır.
+            var owner = TopLevel.GetTopLevel(this) as Window;
+            if (owner is null)
+            {
+                throw new InvalidOperationException("Silme onayı penceresi açılamadı.");
+            }
+
+            var cancelButton = new Button { Content = "Vazgeç" };
+            var confirmButton = new Button { Content = "Sil" };
+            var dialog = new Window
+            {
+                Title = "Park kaydını sil",
+                Width = 430,
+                Height = 190,
+                CanResize = false,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Content = new StackPanel
+                {
+                    Margin = new Avalonia.Thickness(20),
+                    Spacing = 18,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = $"{selected.Plate} plakalı tamamlanmış kayıt kalıcı olarak silinecek. Devam edilsin mi?",
+                            TextWrapping = Avalonia.Media.TextWrapping.Wrap
+                        },
+                        new StackPanel
+                        {
+                            Orientation = Orientation.Horizontal,
+                            HorizontalAlignment = HorizontalAlignment.Right,
+                            Spacing = 8,
+                            Children = { cancelButton, confirmButton }
+                        }
+                    }
+                }
+            };
+            cancelButton.Click += (_, _) => dialog.Close(false);
+            confirmButton.Click += (_, _) => dialog.Close(true);
+
+            if (!await dialog.ShowDialog<bool>(owner))
+            {
+                return;
+            }
+
+            // Servis aktif kayıtları ayrıca kontrol eder; başarılı silme sonrası liste yenilenir.
+            _deleteService.DeleteCompletedParkRecord(selected.RecordId);
+            LoadHistory();
+            _errorText.Text = "Park kaydı silindi.";
+        }
+        catch (MySqlException exception)
+        {
+            _errorText.Text = $"Park kaydı silinemedi: {exception.Message}";
+        }
+        catch (InvalidOperationException exception)
+        {
+            _errorText.Text = $"Park kaydı silinemedi: {exception.Message}";
         }
     }
 
@@ -124,6 +210,8 @@ public sealed class VehicleHistoryPage : UserControl
 
             display.Add(new ParkHistoryRow
             {
+                RecordId = Convert.ToInt32(row["Id"]),
+                IsActive = isActive,
                 Plate = Convert.ToString(row["Plate"]) ?? "-",
                 Customer = row["CustomerName"] == DBNull.Value ? "-" : Convert.ToString(row["CustomerName"]) ?? "-",
                 Phone = Convert.ToString(row["Phone"]) ?? "-",
