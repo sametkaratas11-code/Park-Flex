@@ -12,17 +12,27 @@ public static class DbInitializer
         LastInitializationError = null;
         try
         {
+            // Önce veritabanını, ardından uygulamanın tablolarını ve başlangıç verilerini hazırlar.
             using (var serverConnection = Database.GetServerConnection())
             {
                 serverConnection.Open();
+                var databaseName = Database.GetDatabaseName();
+                if (string.IsNullOrWhiteSpace(databaseName))
+                {
+                    throw new InvalidOperationException(
+                        "PARKFLEX_CONNECTION_STRING içinde bir Database adı belirtilmelidir.");
+                }
+
+                var escapedDatabaseName = databaseName.Replace("`", "``", StringComparison.Ordinal);
                 using var createDatabase = new MySqlCommand(
-                    "CREATE DATABASE IF NOT EXISTS parkflex_db CHARACTER SET utf8mb4 COLLATE utf8mb4_turkish_ci;",
+                    $"CREATE DATABASE IF NOT EXISTS `{escapedDatabaseName}` CHARACTER SET utf8mb4 COLLATE utf8mb4_turkish_ci;",
                     serverConnection);
                 createDatabase.ExecuteNonQuery();
             }
 
             using var connection = Database.GetConnection();
             connection.Open();
+            // Bu tablo tanımları, uygulamanın kullandığı temel veri yapısını oluşturur.
             var statements = new[]
             {
                 """
@@ -90,10 +100,13 @@ public static class DbInitializer
                 command.ExecuteNonQuery();
             }
 
+            // Başlangıç verileri tekrar tekrar eklenmesin diye seed metotları metadata işaretlerini kontrol eder.
             SeedSlots(connection);
             SeedUsers(connection);
             SeedSampleData(connection);
+            // Eski demo verisi olan kurulumları sürüm işaretleriyle bir defa günceller.
             SeedMatureDemoData(connection);
+            // Örnek geçmişi ve aktif araç sayısını hedef değerlere tamamlar.
             SeedDemoShowcase(connection);
             return true;
         }
@@ -109,10 +122,17 @@ public static class DbInitializer
             Debug.WriteLine($"Database initialization error: {exception.Message}");
             return false;
         }
+        catch (ArgumentException exception)
+        {
+            LastInitializationError = exception.Message;
+            Debug.WriteLine($"Database connection configuration error: {exception.Message}");
+            return false;
+        }
     }
 
     private static void SeedSlots(MySqlConnection connection)
     {
+        // A1-D5 arasındaki 20 park yerini eksik olanları ekleyerek hazırlar.
         using var command = new MySqlCommand(
             "INSERT IGNORE INTO ParkSlots (SlotCode, IsOccupied) VALUES (@code, 0);",
             connection);
@@ -130,6 +150,7 @@ public static class DbInitializer
 
     private static void SeedUsers(MySqlConnection connection)
     {
+        // Demo/yönetim ve gişe kullanıcılarını mevcut kayıtları ezmeden ekler.
         using var command = new MySqlCommand(
             """
             INSERT IGNORE INTO Users (Username, Password, Role)
@@ -141,6 +162,7 @@ public static class DbInitializer
 
     private static void SeedSampleData(MySqlConnection connection)
     {
+        // Eski demo kurulumlarını tanır; gerçek veya farklı kayıtları otomatik örneklerle değiştirmez.
         using (var seededCommand = new MySqlCommand(
                    "SELECT COUNT(*) FROM AppMetadata WHERE `Key` = 'demo-history-v1';",
                    connection))
@@ -268,6 +290,7 @@ public static class DbInitializer
         MySqlTransaction transaction,
         DateTime now)
     {
+        // Demo raporlarında kullanılmak üzere son 12 aya yayılan tamamlanmış kayıtlar ekler.
         var vehicles = GetHistoricalVehicles(now);
 
         for (var index = 0; index < vehicles.Length; index++)

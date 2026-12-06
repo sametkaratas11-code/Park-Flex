@@ -7,6 +7,7 @@ using ParkFlex.Views.Windows;
 
 namespace ParkFlex;
 
+// Uygulama başlarken veritabanını hazırlar ve giriş penceresini açar.
 public partial class App : Application
 {
     public static bool IsDatabaseAvailable { get; private set; }
@@ -16,6 +17,7 @@ public partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        // Bağlantı başarısız olsa bile uygulama açılır; hata bilgisi arayüzde gösterilir.
         IsDatabaseAvailable = DbInitializer.Initialize();
         DatabaseError = DbInitializer.LastInitializationError;
         if (!IsDatabaseAvailable)
