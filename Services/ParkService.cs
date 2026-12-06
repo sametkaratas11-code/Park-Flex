@@ -40,6 +40,7 @@ public sealed class ParkService
 
         using var connection = Database.GetConnection();
         connection.Open();
+        // Müşteri, araç, park yeri ve giriş kaydı tek işlemde tamamlanır; hata olursa hepsi geri alınır.
         using var transaction = connection.BeginTransaction();
 
         try
@@ -143,6 +144,7 @@ public sealed class ParkService
     {
         using var connection = Database.GetConnection();
         connection.Open();
+        // Tahsilat kaydı ve park yerinin boşaltılması aynı işlemde güncellenir.
         using var transaction = connection.BeginTransaction();
 
         try
@@ -219,7 +221,7 @@ public sealed class ParkService
         var normalizedSearch = searchText.Trim();
         return Database.ExecuteQuery(
             """
-            SELECT pr.Plate, pr.Phone, pr.SlotCode, pr.EntryTime, pr.ExitTime,
+            SELECT pr.Id, pr.Plate, pr.Phone, pr.SlotCode, pr.EntryTime, pr.ExitTime,
                    pr.IsSubscriber, pr.HasWash, pr.HasValet, pr.TotalFee, pr.IsActive,
                    c.FullName AS CustomerName, v.BrandModel, v.Color
             FROM ParkRecords pr
@@ -274,6 +276,7 @@ public sealed class ParkService
         string fullName,
         string phone)
     {
+        // Telefon numarası zaten kayıtlıysa aynı müşteriyi bulur, değilse yeni müşteri oluşturur.
         using var command = new MySqlCommand(
             """
             INSERT INTO Customers (FullName, Phone) VALUES (@name, @phone)
@@ -334,6 +337,7 @@ public sealed class ParkService
         MySqlTransaction transaction,
         string? preferredSlotCode)
     {
+        // Satır kilidi, aynı boş park yerinin eşzamanlı iki girişe verilmesini engeller.
         string? slotCode;
         using (var selectSlot = new MySqlCommand(
                    preferredSlotCode is null

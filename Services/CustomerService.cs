@@ -5,8 +5,10 @@ using ParkFlex.Models;
 
 namespace ParkFlex.Services;
 
+// Müşteri ve araç kayıtlarını arayan, oluşturan, güncelleyen ve silen veri servisidir.
 public sealed class CustomerService
 {
+    // İsim veya telefonla müşteri arar ve her müşterinin araç sayısını da döndürür.
     public DataTable SearchCustomers(string searchText = "")
     {
         return Database.ExecuteQuery(
@@ -28,6 +30,7 @@ public sealed class CustomerService
             throw new ArgumentException("Müşteri adı ve telefon alanları zorunludur.");
         }
 
+        // Id sıfırsa yeni kayıt, doluysa mevcut kaydın güncellemesi yapılır.
         if (customer.Id == 0)
         {
             Database.ExecuteNonQuery(
@@ -47,9 +50,11 @@ public sealed class CustomerService
 
     public void DeleteCustomer(int id)
     {
+        // Veritabanı ilişkisi, müşteri silinince araç kaydını koruyup müşteri bağlantısını boşaltır.
         Database.ExecuteNonQuery("DELETE FROM Customers WHERE Id = @id;", new MySqlParameter("@id", id));
     }
 
+    // Plaka, araç bilgisi veya bağlı müşterinin iletişim bilgileriyle araç arar.
     public DataTable SearchVehicles(string searchText = "")
     {
         return Database.ExecuteQuery(
@@ -72,6 +77,7 @@ public sealed class CustomerService
             throw new ArgumentException("Araç plakası zorunludur.");
         }
 
+        // Yeni araç ekler ya da Id üzerinden mevcut araç bilgilerini günceller.
         if (vehicle.Id == 0)
         {
             Database.ExecuteNonQuery(
@@ -101,6 +107,7 @@ public sealed class CustomerService
         Database.ExecuteNonQuery("DELETE FROM Vehicles WHERE Id = @id;", new MySqlParameter("@id", id));
     }
 
+    // SQL parametrelerini tek noktada hazırlayarak plaka biçimini de standartlaştırır.
     private static MySqlParameter[] VehicleParameters(Vehicle vehicle) =>
     [
         new("@plate", vehicle.Plate.Trim().ToUpperInvariant()),

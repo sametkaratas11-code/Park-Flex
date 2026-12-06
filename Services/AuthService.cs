@@ -4,6 +4,7 @@ using ParkFlex.Models;
 
 namespace ParkFlex.Services;
 
+// Kullanıcı bilgilerini doğrular; veritabanı yoksa demo hesabı ile çevrimdışı girişi dener.
 public sealed class AuthService
 {
     public bool Login(string username, string password, out User? user, out string message)
@@ -50,6 +51,7 @@ public sealed class AuthService
 
     private static bool TryOfflineLogin(string username, string password, out User? user, out string message)
     {
+        // Veritabanı erişilemediğinde yalnızca uygulamanın sabit demo hesaplarını kabul eder.
         user = null;
         message = "Veritabanına bağlanılamadı. Yedek demo girişi kullanılıyor.";
         var normalizedUsername = username.Trim();
