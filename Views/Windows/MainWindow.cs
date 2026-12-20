@@ -55,9 +55,11 @@ public sealed class MainWindow : Window
         _userInfoText.Margin = new Thickness(8, 0, 8, 22);
         menu.Children.Add(_userInfoText);
 
-        AddNav(menu, "Park Haritası", ShowOverviewPage);
-        AddNav(menu, "Araç Girişi", () => ShowPage(new VehicleEntryPage()));
+        AddNav(menu, "Park Haritası", () => ShowOverviewPage());
+        AddNav(menu, "Araç Girişi", () => ShowVehicleEntryPage());
         AddNav(menu, "Araç Çıkışı / Tahsilat", () => ShowExitPage());
+        // Abone listesini içerik alanında açar; diğer menü sayfalarıyla aynı navigasyon düzenini kullanır.
+        AddNav(menu, "Aboneler", () => ShowPage(new SubscribersPage()));
         AddNav(menu, "Park Geçmişi", () => ShowPage(new VehicleHistoryPage()));
         if (user.IsAdmin)
         {
@@ -91,12 +93,21 @@ public sealed class MainWindow : Window
 
     private void ShowPage(Control page) => _pageHost.Content = page;
 
-    private void ShowOverviewPage()
+    private void ShowOverviewPage(string? notice = null)
     {
-        var page = new ParkOverviewPage();
+        // Yeni sayfa örneği canlı park verilerini tekrar yükler ve giriş sonucunu isteğe bağlı gösterir.
+        var page = new ParkOverviewPage(notice);
         // Haritadaki boş yer girişi, dolu yer ise ilgili aracın çıkış/tahsilat ekranını açar.
-        page.EmptySlotSelected += slotCode => ShowPage(new VehicleEntryPage(slotCode));
+        page.EmptySlotSelected += slotCode => ShowVehicleEntryPage(slotCode);
         page.OccupiedSlotExitSelected += plate => ShowExitPage(plate);
+        ShowPage(page);
+    }
+
+    private void ShowVehicleEntryPage(string? slotCode = null)
+    {
+        // Başarılı giriş olayı, kullanıcıyı yenilenmiş park haritasına geri taşır.
+        var page = new VehicleEntryPage(slotCode);
+        page.EntryCompleted += ShowOverviewPage;
         ShowPage(page);
     }
 
