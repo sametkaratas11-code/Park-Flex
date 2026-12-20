@@ -13,6 +13,11 @@ public sealed class ParkOverviewPage : UserControl
     private readonly ParkService _parkService = new();
     private readonly WrapPanel _slotsPanel = new() { HorizontalAlignment = HorizontalAlignment.Center };
     private readonly TextBlock _summaryText = new();
+    private readonly TextBlock _noticeText = new()
+    {
+        Foreground = Ui.Brush("#90EE90"),
+        TextWrapping = TextWrapping.Wrap
+    };
     private readonly TextBlock _errorText = new() { Foreground = Ui.Brush("#FF7777"), TextWrapping = TextWrapping.Wrap };
     private readonly Border _detailsCard = new()
     {
@@ -25,8 +30,10 @@ public sealed class ParkOverviewPage : UserControl
     public event Action<string>? EmptySlotSelected;
     public event Action<string>? OccupiedSlotExitSelected;
 
-    public ParkOverviewPage()
+    public ParkOverviewPage(string? notice = null)
     {
+        // Girişten sonra iletilen sonucu harita yenilenirken başlığın altında görünür tutar.
+        _noticeText.Text = notice ?? string.Empty;
         var refresh = new Button { Content = "Yenile", HorizontalAlignment = HorizontalAlignment.Right };
         refresh.Click += (_, _) => LoadSlots();
         var header = new DockPanel { Margin = new Avalonia.Thickness(0, 0, 0, 12) };
@@ -37,6 +44,7 @@ public sealed class ParkOverviewPage : UserControl
         _summaryText.Foreground = Ui.Brush("#A3A3A3");
         _summaryText.Margin = new Avalonia.Thickness(0, -14, 0, 12);
         titleArea.Children.Add(_summaryText);
+        titleArea.Children.Add(_noticeText);
         header.Children.Add(titleArea);
 
         var slotCard = Ui.Card(_slotsPanel);
