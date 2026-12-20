@@ -2,6 +2,7 @@ using System.Data;
 using MySql.Data.MySqlClient;
 using ParkFlex.Data;
 using ParkFlex.Models;
+using ParkFlex.Validation;
 
 namespace ParkFlex.Services;
 
@@ -59,7 +60,7 @@ public sealed class CustomerService
     {
         return Database.ExecuteQuery(
             """
-            SELECT v.Id, v.Plate, v.BrandModel, v.Color, v.IsSubscriber,
+            SELECT v.Id, v.Plate, v.BrandModel, v.Color, v.IsSubscriber, v.SubscriptionCode,
                    c.FullName, c.Phone, v.CustomerId
             FROM Vehicles v
             LEFT JOIN Customers c ON c.Id = v.CustomerId
@@ -82,8 +83,8 @@ public sealed class CustomerService
         {
             Database.ExecuteNonQuery(
                 """
-                INSERT INTO Vehicles (Plate, BrandModel, Color, IsSubscriber, CustomerId)
-                VALUES (@plate, @brandModel, @color, @subscriber, @customerId);
+                INSERT INTO Vehicles (Plate, BrandModel, Color, IsSubscriber, SubscriptionCode, CustomerId)
+                VALUES (@plate, @brandModel, @color, @subscriber, @subscriptionCode, @customerId);
                 """,
                 VehicleParameters(vehicle));
             return Convert.ToInt32(Database.ExecuteScalar("SELECT LAST_INSERT_ID();"));
@@ -95,11 +96,105 @@ public sealed class CustomerService
             """
             UPDATE Vehicles
             SET Plate = @plate, BrandModel = @brandModel, Color = @color,
-                IsSubscriber = @subscriber, CustomerId = @customerId
+                IsSubscriber = @subscriber, SubscriptionCode = @subscriptionCode, CustomerId = @customerId
             WHERE Id = @id;
             """,
             parameters.ToArray());
         return vehicle.Id;
+    }
+
+    // Abone koduyla etkin üyeliğin müşteri ve araç alanlarını döndürür.
+    public DataTable GetSubscriptionByCode(string code)
+    {
+        var normalizedCode = ParkFlexValidator.NormalizeSubscriptionCode(code);
+        if (!ParkFlexValidator.IsSubscriptionCodeValid(normalizedCode))
+        {
+            throw new ArgumentException("Abone numarası AB-1001 veya PF-XXXXXXXX biçiminde olmalıdır.", nameof(code));
+        }
+
+        return Database.ExecuteQuery(
+            """
+            SELECT c.FullName, c.Phone, v.Plate, v.BrandModel, v.Color,
+                   v.IsSubscriber, v.SubscriptionCode
+            FROM Vehicles v
+            INNER JOIN Customers c ON c.Id = v.CustomerId
+            WHERE v.SubscriptionCode = @code AND v.IsSubscriber = 1
+            LIMIT 1;
+            """,
+            new MySqlParameter("@code", normalizedCode));
+    }
+
+    // Araç kaydına AB kodu atar; eşzamanlı üretimde UNIQUE ihlali olursa yeni sıra dener.
+    public string CreateSubscriptionCode(int vehicleId)
+    {
+        if (vehicleId <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(vehicleId), "Geçerli bir araç kaydı seçilmelidir.");
+        }
+
+        using var connection = Database.GetConnection();
+        connection.Open();
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            using var transaction = connection.BeginTransaction();
+            try
+            {
+                // Kod üretimi ve araç güncellemesi aynı transaction'da olduğundan yarım kayıt kalmaz.
+                var code = GenerateNextSubscriptionCode(connection, transaction);
+                using var update = new MySqlCommand(
+                    "UPDATE Vehicles SET IsSubscriber = 1, SubscriptionCode = @code WHERE Id = @id;",
+                    connection, transaction);
+                update.Parameters.AddWithValue("@code", code);
+                update.Parameters.AddWithValue("@id", vehicleId);
+                var updated = update.ExecuteNonQuery();
+                if (updated != 1)
+                {
+                    throw new InvalidOperationException("Abone numarası atanacak araç kaydı bulunamadı.");
+                }
+
+                transaction.Commit();
+                return code;
+            }
+            catch (MySqlException exception) when (exception.Number == 1062)
+            {
+                transaction.Rollback();
+                if (attempt == 9)
+                {
+                    throw new InvalidOperationException(
+                        "Benzersiz abone numarası oluşturulamadı. Lütfen tekrar deneyin.",
+                        exception);
+                }
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }
+
+        throw new InvalidOperationException("Benzersiz abone numarası oluşturulamadı. Lütfen tekrar deneyin.");
+    }
+
+    // Abone araçlarını listeler; arama müşteri, iletişim, plaka ve kod alanlarında yapılır.
+    public DataTable SearchSubscribers(string searchText = "")
+    {
+        var normalizedSearch = searchText.Trim();
+        return Database.ExecuteQuery(
+            """
+            SELECT c.FullName, c.Phone, v.Plate,
+                   COALESCE(NULLIF(v.SubscriptionCode, ''), '-') AS SubscriptionCode,
+                   CASE WHEN v.IsSubscriber = 1 THEN 'Aktif' ELSE 'Pasif' END AS Status
+            FROM Vehicles v
+            LEFT JOIN Customers c ON c.Id = v.CustomerId
+            WHERE v.IsSubscriber = 1
+              AND (@search = ''
+                   OR c.FullName LIKE @search
+                   OR c.Phone LIKE @search
+                   OR v.Plate LIKE @search
+                   OR v.SubscriptionCode LIKE @search)
+            ORDER BY c.FullName, v.Plate;
+            """,
+            new MySqlParameter("@search", normalizedSearch.Length == 0 ? string.Empty : $"%{normalizedSearch}%"));
     }
 
     public void DeleteVehicle(int id)
@@ -114,6 +209,28 @@ public sealed class CustomerService
         new("@brandModel", vehicle.BrandModel.Trim()),
         new("@color", vehicle.Color.Trim()),
         new("@subscriber", vehicle.IsSubscriber),
+        new("@subscriptionCode", vehicle.IsSubscriber && !string.IsNullOrWhiteSpace(vehicle.SubscriptionCode)
+            ? ParkFlexValidator.NormalizeSubscriptionCode(vehicle.SubscriptionCode)
+            : DBNull.Value),
         new("@customerId", vehicle.CustomerId.HasValue ? vehicle.CustomerId.Value : DBNull.Value)
     ];
+
+    internal static string GenerateNextSubscriptionCode(
+        MySqlConnection connection,
+        MySqlTransaction transaction)
+    {
+        // Kilitlemeli okuma sıradaki AB numarasını seçer; UNIQUE çakışmasında çağıran yeni deneme yapar.
+        using var command = new MySqlCommand(
+            """
+            SELECT CAST(SUBSTRING(SubscriptionCode, 4) AS UNSIGNED)
+            FROM Vehicles
+            WHERE SubscriptionCode REGEXP '^AB-[0-9]+$'
+            ORDER BY CAST(SUBSTRING(SubscriptionCode, 4) AS UNSIGNED) DESC
+            LIMIT 1
+            FOR UPDATE;
+            """,
+            connection, transaction);
+        var largestNumber = Convert.ToInt64(command.ExecuteScalar() ?? 1000L);
+        return $"AB-{checked(largestNumber + 1)}";
+    }
 }

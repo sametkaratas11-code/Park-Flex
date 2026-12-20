@@ -2,9 +2,11 @@ using System.Data;
 using MySql.Data.MySqlClient;
 using ParkFlex.Data;
 using ParkFlex.Models;
+using ParkFlex.Validation;
 
 namespace ParkFlex.Services;
 
+// Park yeri, aktif giriş ve çıkış işlemlerini veritabanı transaction'larıyla yönetir.
 public sealed class ParkService
 {
     public const decimal HourlyRate = 50m;
@@ -16,7 +18,8 @@ public sealed class ParkService
         return Database.ExecuteQuery("SELECT Id, SlotCode, IsOccupied FROM ParkSlots ORDER BY SlotCode;");
     }
 
-    public string EnterVehicle(
+    // Müşteri, araç, park yeri ve aktif kaydı birlikte yazar; abone kodu gerekiyorsa aynı işlemde üretir.
+    public (string SlotCode, string? SubscriptionCode) EnterVehicle(
         string plate,
         string fullName,
         string phone,
@@ -25,17 +28,26 @@ public sealed class ParkService
         bool isSubscriber,
         bool hasWash,
         bool hasValet,
-        string? preferredSlotCode = null)
+        string? preferredSlotCode = null,
+        string? subscriptionCode = null)
     {
         plate = plate.Trim().ToUpperInvariant();
         fullName = fullName.Trim();
-        phone = phone.Trim();
+        phone = ParkFlexValidator.NormalizePhoneNumber(phone);
+        subscriptionCode = string.IsNullOrWhiteSpace(subscriptionCode)
+            ? null
+            : ParkFlexValidator.NormalizeSubscriptionCode(subscriptionCode);
 
         if (string.IsNullOrWhiteSpace(plate) ||
             string.IsNullOrWhiteSpace(fullName) ||
             string.IsNullOrWhiteSpace(phone))
         {
             throw new ArgumentException("Plaka, müşteri adı ve telefon alanları zorunludur.");
+        }
+        if (isSubscriber && subscriptionCode is not null &&
+            !ParkFlexValidator.IsSubscriptionCodeValid(subscriptionCode))
+        {
+            throw new ArgumentException("Abone numarası AB-1001 veya PF-XXXXXXXX biçiminde olmalıdır.");
         }
 
         using var connection = Database.GetConnection();
@@ -57,7 +69,8 @@ public sealed class ParkService
             }
 
             var customerId = EnsureCustomer(connection, transaction, fullName, phone);
-            SaveVehicle(connection, transaction, plate, brandModel, color, isSubscriber, customerId);
+            var savedSubscriptionCode = SaveVehicle(
+                connection, transaction, plate, brandModel, color, isSubscriber, subscriptionCode, customerId);
             var slotCode = FindAndOccupySlot(connection, transaction, preferredSlotCode);
 
             using (var insertRecord = new MySqlCommand(
@@ -79,7 +92,7 @@ public sealed class ParkService
             }
 
             transaction.Commit();
-            return slotCode;
+            return (slotCode, savedSubscriptionCode);
         }
         catch
         {
@@ -88,13 +101,14 @@ public sealed class ParkService
         }
     }
 
+    // Plaka üzerinden aktif park kaydını, müşteri ve abone numarası bilgileriyle getirir.
     public ParkRecord? FindActiveRecord(string plate)
     {
         var table = Database.ExecuteQuery(
             """
             SELECT pr.Id, pr.Plate, pr.Phone, pr.SlotCode, pr.EntryTime, pr.ExitTime,
                    pr.IsSubscriber, pr.HasWash, pr.HasValet, pr.TotalFee, pr.IsActive,
-                   c.FullName AS CustomerName, v.BrandModel, v.Color
+                   c.FullName AS CustomerName, v.BrandModel, v.Color, v.SubscriptionCode
             FROM ParkRecords pr
             LEFT JOIN Vehicles v ON v.Plate = pr.Plate
             LEFT JOIN Customers c ON c.Id = v.CustomerId
@@ -112,13 +126,41 @@ public sealed class ParkService
         return MapParkRecord(table.Rows[0]);
     }
 
+    // Abone numarasının bağlı olduğu aracın yalnızca içerideki aktif park kaydını bulur.
+    public ParkRecord? FindActiveRecordBySubscriptionCode(string code)
+    {
+        var normalizedCode = ParkFlexValidator.NormalizeSubscriptionCode(code);
+        if (!ParkFlexValidator.IsSubscriptionCodeValid(normalizedCode))
+        {
+            throw new ArgumentException("Geçerli bir abone numarası girin (AB-1001 veya PF-XXXXXXXX).", nameof(code));
+        }
+
+        var table = Database.ExecuteQuery(
+            """
+            SELECT pr.Id, pr.Plate, pr.Phone, pr.SlotCode, pr.EntryTime, pr.ExitTime,
+                   pr.IsSubscriber, pr.HasWash, pr.HasValet, pr.TotalFee, pr.IsActive,
+                   c.FullName AS CustomerName, v.BrandModel, v.Color, v.SubscriptionCode
+            FROM Vehicles v
+            INNER JOIN ParkRecords pr ON pr.Plate = v.Plate
+            LEFT JOIN Customers c ON c.Id = v.CustomerId
+            WHERE v.SubscriptionCode = @code
+              AND v.IsSubscriber = 1
+              AND pr.IsActive = 1
+            ORDER BY pr.EntryTime DESC
+            LIMIT 1;
+            """,
+            new MySqlParameter("@code", normalizedCode));
+
+        return table.Rows.Count == 0 ? null : MapParkRecord(table.Rows[0]);
+    }
+
     public ParkRecord? FindActiveRecordBySlot(string slotCode)
     {
         var table = Database.ExecuteQuery(
             """
             SELECT pr.Id, pr.Plate, pr.Phone, pr.SlotCode, pr.EntryTime, pr.ExitTime,
                    pr.IsSubscriber, pr.HasWash, pr.HasValet, pr.TotalFee, pr.IsActive,
-                   c.FullName AS CustomerName, v.BrandModel, v.Color
+                   c.FullName AS CustomerName, v.BrandModel, v.Color, v.SubscriptionCode
             FROM ParkRecords pr
             LEFT JOIN Vehicles v ON v.Plate = pr.Plate
             LEFT JOIN Customers c ON c.Id = v.CustomerId
@@ -289,35 +331,132 @@ public sealed class ParkService
         return Convert.ToInt32(command.LastInsertedId);
     }
 
-    private static void SaveVehicle(
+    private static string? SaveVehicle(
         MySqlConnection connection,
         MySqlTransaction transaction,
         string plate,
         string brandModel,
         string color,
         bool isSubscriber,
+        string? subscriptionCode,
         int customerId)
     {
-        using var command = new MySqlCommand(
-            """
-            INSERT INTO Vehicles (Plate, BrandModel, Color, IsSubscriber, CustomerId)
-            VALUES (@plate, @brandModel, @color, @subscriber, @customerId)
-            ON DUPLICATE KEY UPDATE BrandModel = @brandModel, Color = @color,
-                IsSubscriber = @subscriber, CustomerId = @customerId;
-            """,
-            connection, transaction);
-        command.Parameters.AddWithValue("@plate", plate);
+        // Abone olmayan araçların kodu temizlenir; kodsuz abone için benzersiz sıra üretilir.
+        if (!isSubscriber)
+        {
+            SaveVehicleRecord(connection, transaction, plate, brandModel, color, false, null, customerId);
+            return null;
+        }
+
+        if (subscriptionCode is not null)
+        {
+            SaveVehicleRecord(connection, transaction, plate, brandModel, color, true, subscriptionCode, customerId);
+            return subscriptionCode;
+        }
+
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            var generatedCode = CustomerService.GenerateNextSubscriptionCode(connection, transaction);
+            try
+            {
+                SaveVehicleRecord(connection, transaction, plate, brandModel, color, true, generatedCode, customerId);
+                return generatedCode;
+            }
+            catch (MySqlException exception) when (exception.Number == 1062)
+            {
+                if (!SubscriptionCodeExists(connection, transaction, generatedCode))
+                {
+                    throw;
+                }
+
+                if (attempt == 9)
+                {
+                    throw new InvalidOperationException(
+                        "Benzersiz abone numarası oluşturulamadı. Lütfen tekrar deneyin.",
+                        exception);
+                }
+            }
+        }
+
+        throw new InvalidOperationException("Benzersiz abone numarası oluşturulamadı. Lütfen tekrar deneyin.");
+    }
+
+    private static void SaveVehicleRecord(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        string plate,
+        string brandModel,
+        string color,
+        bool isSubscriber,
+        string? subscriptionCode,
+        int customerId)
+    {
+        int? vehicleId;
+        // Plaka varsa aynı araç güncellenir, yoksa yeni satır eklenir; kod çakışması başka aracı ezmez.
+        using (var findVehicle = new MySqlCommand(
+                   "SELECT Id FROM Vehicles WHERE Plate = @plate LIMIT 1 FOR UPDATE;",
+                   connection, transaction))
+        {
+            findVehicle.Parameters.AddWithValue("@plate", plate);
+            var existingId = findVehicle.ExecuteScalar();
+            vehicleId = existingId is null or DBNull ? null : Convert.ToInt32(existingId);
+        }
+
+        using var command = vehicleId.HasValue
+            ? new MySqlCommand(
+                """
+                UPDATE Vehicles
+                SET BrandModel = @brandModel, Color = @color, IsSubscriber = @subscriber,
+                    SubscriptionCode = @subscriptionCode, CustomerId = @customerId
+                WHERE Id = @id;
+                """,
+                connection, transaction)
+            : new MySqlCommand(
+                """
+                INSERT INTO Vehicles
+                    (Plate, BrandModel, Color, IsSubscriber, SubscriptionCode, CustomerId)
+                VALUES (@plate, @brandModel, @color, @subscriber, @subscriptionCode, @customerId);
+                """,
+                connection, transaction);
+        if (!vehicleId.HasValue)
+        {
+            command.Parameters.AddWithValue("@plate", plate);
+        }
         command.Parameters.AddWithValue("@brandModel", brandModel.Trim());
         command.Parameters.AddWithValue("@color", color.Trim());
         command.Parameters.AddWithValue("@subscriber", isSubscriber);
+        command.Parameters.AddWithValue("@subscriptionCode", subscriptionCode is null
+            ? DBNull.Value
+            : subscriptionCode);
         command.Parameters.AddWithValue("@customerId", customerId);
+        if (vehicleId.HasValue)
+        {
+            command.Parameters.AddWithValue("@id", vehicleId.Value);
+        }
+
         command.ExecuteNonQuery();
+    }
+
+    private static bool SubscriptionCodeExists(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        string code)
+    {
+        // Yalnızca çakışan kod gerçekten kayıtlıysa üretim döngüsü yeni numarayla tekrar eder.
+        using var command = new MySqlCommand(
+            "SELECT Id FROM Vehicles WHERE SubscriptionCode = @code LIMIT 1 FOR UPDATE;",
+            connection, transaction);
+        command.Parameters.AddWithValue("@code", code);
+        return command.ExecuteScalar() is not null;
     }
 
     private static ParkRecord MapParkRecord(DataRow row) => new()
     {
         Id = Convert.ToInt32(row["Id"]),
         Plate = Convert.ToString(row["Plate"]) ?? string.Empty,
+        SubscriptionCode = row["SubscriptionCode"] == DBNull.Value
+            ? string.Empty
+            : Convert.ToString(row["SubscriptionCode"]) ?? string.Empty,
         Phone = Convert.ToString(row["Phone"]) ?? string.Empty,
         CustomerName = row["CustomerName"] == DBNull.Value ? string.Empty : Convert.ToString(row["CustomerName"]) ?? string.Empty,
         BrandModel = row["BrandModel"] == DBNull.Value ? string.Empty : Convert.ToString(row["BrandModel"]) ?? string.Empty,
