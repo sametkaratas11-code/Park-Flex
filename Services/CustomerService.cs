@@ -182,7 +182,7 @@ public sealed class CustomerService
         return Database.ExecuteQuery(
             """
             SELECT c.FullName, c.Phone, v.Plate,
-                   COALESCE(NULLIF(v.SubscriptionCode, ''), '-') AS SubscriptionCode,
+                   COALESCE(NULLIF(UPPER(TRIM(v.SubscriptionCode)), ''), '-') AS SubscriptionCode,
                    CASE WHEN v.IsSubscriber = 1 THEN 'Aktif' ELSE 'Pasif' END AS Status
             FROM Vehicles v
             LEFT JOIN Customers c ON c.Id = v.CustomerId

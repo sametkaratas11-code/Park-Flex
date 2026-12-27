@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using MySql.Data.MySqlClient;
+using ParkFlex.Services;
 
 namespace ParkFlex.Data;
 
@@ -116,6 +117,8 @@ public static class DbInitializer
             SeedDemoShowcase(connection);
             // Örnek aboneler her açılışta güvenle kontrol edilir; var olan kayıtlar silinmez.
             SeedSubscribers(connection);
+            // Seed işlemlerinin eklediği aboneler dahil tüm eksik kodları tamamlar.
+            EnsureSubscriptionCodes(connection);
             return true;
         }
         catch (MySqlException exception)
@@ -157,6 +160,7 @@ public static class DbInitializer
                     connection);
                 addColumn.ExecuteNonQuery();
             }
+
         }
 
         using var indexCheck = new MySqlCommand(
@@ -174,6 +178,78 @@ public static class DbInitializer
                 "CREATE UNIQUE INDEX UX_Vehicles_SubscriptionCode ON Vehicles (SubscriptionCode);",
                 connection);
             addIndex.ExecuteNonQuery();
+        }
+    }
+
+    private static void EnsureSubscriptionCodes(MySqlConnection connection)
+    {
+        // Eksik kodları tek bir transaction'da kilitleyip sırayla doldurur.
+        // UNIQUE çakışması olursa transaction'ı geri alıp yeni kodla yeniden dener.
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            using var transaction = connection.BeginTransaction();
+            try
+            {
+                var missingIds = new List<int>();
+                using (var selectMissing = new MySqlCommand(
+                           """
+                           SELECT Id
+                           FROM Vehicles
+                           WHERE IsSubscriber = 1
+                             AND (SubscriptionCode IS NULL OR TRIM(SubscriptionCode) = '')
+                           ORDER BY Id
+                           FOR UPDATE;
+                           """,
+                           connection,
+                           transaction))
+                using (var reader = selectMissing.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        missingIds.Add(reader.GetInt32(0));
+                    }
+                }
+
+                foreach (var vehicleId in missingIds)
+                {
+                    var code = CustomerService.GenerateNextSubscriptionCode(connection, transaction);
+                    using var update = new MySqlCommand(
+                        """
+                        UPDATE Vehicles
+                        SET SubscriptionCode = @code
+                        WHERE Id = @id
+                          AND IsSubscriber = 1
+                          AND (SubscriptionCode IS NULL OR TRIM(SubscriptionCode) = '');
+                        """,
+                        connection,
+                        transaction);
+                    update.Parameters.AddWithValue("@code", code);
+                    update.Parameters.AddWithValue("@id", vehicleId);
+                    if (update.ExecuteNonQuery() != 1)
+                    {
+                        throw new InvalidOperationException(
+                            "Abone numarası eksik olan araç kaydı güncellenemedi.");
+                    }
+                }
+
+                transaction.Commit();
+                return;
+            }
+            catch (MySqlException exception) when (exception.Number == 1062)
+            {
+                transaction.Rollback();
+                if (attempt == 9)
+                {
+                    throw new InvalidOperationException(
+                        "Benzersiz abone numarası oluşturulamadı. Lütfen tekrar deneyin.",
+                        exception);
+                }
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
         }
     }
 
