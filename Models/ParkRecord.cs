@@ -5,6 +5,7 @@ public sealed class ParkRecord
 {
     public int Id { get; set; }
     public string Plate { get; set; } = string.Empty;
+    // Aktif park sorgularında çıkış ekranının abone numarasını göstermesini sağlar.
     public string SubscriptionCode { get; set; } = string.Empty;
     public string Phone { get; set; } = string.Empty;
     public string CustomerName { get; set; } = string.Empty;

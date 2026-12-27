@@ -10,6 +10,7 @@ public sealed class Vehicle
     public string BrandModel { get; set; } = string.Empty;
     public string Color { get; set; } = string.Empty;
     public bool IsSubscriber { get; set; }
+    // Abone aracını tekil biçimde bulmak için kullanılan, abone olmayanlarda boş kalan kod.
     public string? SubscriptionCode { get; set; }
 
     // Müşteri silinirse araç kaydı korunur ve bu alan boş kalabilir.

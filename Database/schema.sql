@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS `Vehicles` (
     `BrandModel` VARCHAR(100) NOT NULL DEFAULT '',
     `Color` VARCHAR(50) NOT NULL DEFAULT '',
     `IsSubscriber` TINYINT(1) NOT NULL DEFAULT 0,
+    -- NULL abone olmayan araçlara izin verir; UNIQUE her kodun tek araca ait olmasını sağlar.
+    `SubscriptionCode` VARCHAR(20) NULL UNIQUE,
     `CustomerId` INT NULL,
     CONSTRAINT `FK_Vehicles_Customers` FOREIGN KEY (`CustomerId`)
         REFERENCES `Customers` (`Id`) ON DELETE SET NULL

@@ -3,10 +3,13 @@ using MySql.Data.MySqlClient;
 
 namespace ParkFlex.Data;
 
+// Uygulama açılışında veritabanı şemasını ve tekrarlanabilir başlangıç verilerini hazırlar.
 public static class DbInitializer
 {
+    // Başlatma başarısız olduğunda arayüzde gösterilebilecek son veritabanı hatası.
     public static string? LastInitializationError { get; private set; }
 
+    // Veritabanını oluşturur, eski şemaları günceller ve eksik örnek verileri ekler.
     public static bool Initialize()
     {
         LastInitializationError = null;
@@ -57,6 +60,7 @@ public static class DbInitializer
                     BrandModel VARCHAR(100) NOT NULL DEFAULT '',
                     Color VARCHAR(50) NOT NULL DEFAULT '',
                     IsSubscriber TINYINT(1) NOT NULL DEFAULT 0,
+                    SubscriptionCode VARCHAR(20) NULL UNIQUE,
                     CustomerId INT NULL,
                     CONSTRAINT FK_Vehicles_Customers FOREIGN KEY (CustomerId)
                         REFERENCES Customers(Id) ON DELETE SET NULL
@@ -100,6 +104,8 @@ public static class DbInitializer
                 command.ExecuteNonQuery();
             }
 
+            EnsureSubscriptionSchema(connection);
+
             // Başlangıç verileri tekrar tekrar eklenmesin diye seed metotları metadata işaretlerini kontrol eder.
             SeedSlots(connection);
             SeedUsers(connection);
@@ -108,6 +114,8 @@ public static class DbInitializer
             SeedMatureDemoData(connection);
             // Örnek geçmişi ve aktif araç sayısını hedef değerlere tamamlar.
             SeedDemoShowcase(connection);
+            // Örnek aboneler her açılışta güvenle kontrol edilir; var olan kayıtlar silinmez.
+            SeedSubscribers(connection);
             return true;
         }
         catch (MySqlException exception)
@@ -127,6 +135,45 @@ public static class DbInitializer
             LastInitializationError = exception.Message;
             Debug.WriteLine($"Database connection configuration error: {exception.Message}");
             return false;
+        }
+    }
+
+    private static void EnsureSubscriptionSchema(MySqlConnection connection)
+    {
+        // Eski kurulumlarda kod alanı veya benzersiz indeksi yoksa yalnızca eksik olanı ekler.
+        using (var columnCheck = new MySqlCommand(
+                   """
+                   SELECT COUNT(*) FROM information_schema.COLUMNS
+                   WHERE TABLE_SCHEMA = DATABASE()
+                     AND TABLE_NAME = 'Vehicles'
+                     AND COLUMN_NAME = 'SubscriptionCode';
+                   """,
+                   connection))
+        {
+            if (Convert.ToInt32(columnCheck.ExecuteScalar()) == 0)
+            {
+                using var addColumn = new MySqlCommand(
+                    "ALTER TABLE Vehicles ADD COLUMN SubscriptionCode VARCHAR(20) NULL;",
+                    connection);
+                addColumn.ExecuteNonQuery();
+            }
+        }
+
+        using var indexCheck = new MySqlCommand(
+            """
+            SELECT COUNT(*) FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'Vehicles'
+              AND COLUMN_NAME = 'SubscriptionCode'
+              AND NON_UNIQUE = 0;
+            """,
+            connection);
+        if (Convert.ToInt32(indexCheck.ExecuteScalar()) == 0)
+        {
+            using var addIndex = new MySqlCommand(
+                "CREATE UNIQUE INDEX UX_Vehicles_SubscriptionCode ON Vehicles (SubscriptionCode);",
+                connection);
+            addIndex.ExecuteNonQuery();
         }
     }
 
@@ -516,6 +563,79 @@ public static class DbInitializer
             transaction);
         command.Parameters.AddWithValue("@key", key);
         command.ExecuteNonQuery();
+    }
+
+    private static void SeedSubscribers(MySqlConnection connection)
+    {
+        // Sabit örnek kodlar, sonraki çalıştırmalarda INSERT IGNORE sayesinde yinelenmez.
+        var samples = new[]
+        {
+            (FullName: "Ahmet Yılmaz", Phone: "05559991001", Plate: "34 AB 1001", BrandModel: "Toyota Corolla", Color: "Beyaz", Code: "AB-1001"),
+            (FullName: "Elif Kaya", Phone: "05559991002", Plate: "06 CD 1002", BrandModel: "Renault Clio", Color: "Gri", Code: "AB-1002"),
+            (FullName: "Mehmet Demir", Phone: "05559991003", Plate: "35 EF 1003", BrandModel: "Fiat Egea", Color: "Siyah", Code: "AB-1003")
+        };
+
+        using var transaction = connection.BeginTransaction();
+        try
+        {
+            foreach (var sample in samples)
+            {
+                using (var insertCustomer = new MySqlCommand(
+                           "INSERT IGNORE INTO Customers (FullName, Phone) VALUES (@name, @phone);",
+                           connection, transaction))
+                {
+                    insertCustomer.Parameters.AddWithValue("@name", sample.FullName);
+                    insertCustomer.Parameters.AddWithValue("@phone", sample.Phone);
+                    insertCustomer.ExecuteNonQuery();
+                }
+
+                using (var updatePlaceholder = new MySqlCommand(
+                           """
+                           UPDATE Customers
+                           SET FullName = @name
+                           WHERE Phone = @phone AND FullName LIKE 'Örnek Abone%';
+                           """,
+                           connection, transaction))
+                {
+                    // Yalnızca bu örnek telefonlara bağlı eski yer tutucu adlar değiştirilir.
+                    updatePlaceholder.Parameters.AddWithValue("@name", sample.FullName);
+                    updatePlaceholder.Parameters.AddWithValue("@phone", sample.Phone);
+                    updatePlaceholder.ExecuteNonQuery();
+                }
+
+                int customerId;
+                using (var findCustomer = new MySqlCommand(
+                           "SELECT Id FROM Customers WHERE Phone = @phone;",
+                           connection, transaction))
+                {
+                    findCustomer.Parameters.AddWithValue("@phone", sample.Phone);
+                    customerId = Convert.ToInt32(findCustomer.ExecuteScalar());
+                }
+
+                // INSERT IGNORE, plaka veya abone kodu zaten kullanılıyorsa mevcut araca dokunmaz.
+                using var insertVehicle = new MySqlCommand(
+                    """
+                    INSERT IGNORE INTO Vehicles
+                        (Plate, BrandModel, Color, IsSubscriber, SubscriptionCode, CustomerId)
+                    VALUES
+                        (@plate, @brandModel, @color, 1, @subscriptionCode, @customerId);
+                    """,
+                    connection, transaction);
+                insertVehicle.Parameters.AddWithValue("@plate", sample.Plate);
+                insertVehicle.Parameters.AddWithValue("@brandModel", sample.BrandModel);
+                insertVehicle.Parameters.AddWithValue("@color", sample.Color);
+                insertVehicle.Parameters.AddWithValue("@subscriptionCode", sample.Code);
+                insertVehicle.Parameters.AddWithValue("@customerId", customerId);
+                insertVehicle.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+        }
+        catch
+        {
+            transaction.Rollback();
+            throw;
+        }
     }
 
     private static void AddActiveSampleVehicle(
